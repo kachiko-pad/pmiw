@@ -1,0 +1,270 @@
+// Recursos que se cargan para mostrar el juego y reproducir sus sonidos.
+let fondo; // Imagen grande que se dibuja detras de los demas elementos.
+let spritesPistas = {}; // Diccionario: nombre de archivo -> imagen de pista.
+let spriteDetective; // Imagen fija de la detective.
+let sonidoPop; 
+let musicaFondo;
+let juego;
+let mouseEstabaPresionado = false;
+
+// Configuracion general del juego.
+const duracionJuego = 60; // Limite de tiempo en segundos.
+const pistasNecesarias = 30; // Puntaje que se necesita para ganar.
+const tamanoObjeto = 92; // Ancho y alto de cada pista, en pixeles.
+const tamanoDetective = 210; // Ancho y alto del sprite de la detective.
+
+// Cada objeto define una pista: "imagen" es su archivo y "correcta" su efecto en el puntaje.
+const tiposPistas = [
+  { imagen: "pistacorrecta1.png", correcta: true }, // Huella correcta: suma 1.
+  { imagen: "pistacorrecta2.png", correcta: true }, // Frutilla correcta: suma 1.
+  { imagen: "pistacorrecta3.png", correcta: true }, // Cereza correcta: suma 1.
+  { imagen: "pistaincorrecta1.png", correcta: false }, // Huella falsa: resta 1.
+  { imagen: "pistaincorrecta2.png", correcta: false }, // Frutilla falsa: resta 1.
+  { imagen: "pistaincorrecta3.png", correcta: false } // Cereza falsa: resta 1.
+];
+
+// p5.js espera a que estas imagenes terminen de cargar antes de iniciar el juego.
+function preload() {
+  fondo = loadImage("fondo.png"); // Imagen que debe estar en los archivos del sketch.
+  spriteDetective = loadImage("detectivesprite1.png"); // Sprite idle en los archivos del sketch.
+
+  // Carga una imagen por cada tipo y la guarda usando el nombre como clave.
+  for (let tipo of tiposPistas) {
+    spritesPistas[tipo.imagen] = loadImage(tipo.imagen);
+  }
+}
+
+function setup() {
+  // Crea el lienzo de 800 px de ancho por 450 px de alto.
+  createCanvas(800, 450);
+  textFont("Georgia"); // Fuente usada por todos los textos del juego.
+
+  // Los archivos de audio estan en la misma carpeta que index.html.
+  sonidoPop = new Audio("popsoundeffect.mp3");
+  musicaFondo = new Audio("musicadefondo.mp3");
+  musicaFondo.loop = true;
+  musicaFondo.volume = 0.3;
+
+  juego = new Juego();
+}
+
+function draw() {
+  // p5.js llama esta funcion repetidamente mientras corre el juego.
+  // Detecta el inicio de una pulsacion sin usar la funcion mousePressed().
+  if (mouseIsPressed && !mouseEstabaPresionado) {
+    juego.clic(mouseX, mouseY);
+  }
+  mouseEstabaPresionado = mouseIsPressed;
+
+  juego.actualizar();
+  juego.dibujar();
+}
+
+// Representa una pista individual y guarda su posicion, imagen y tiempo de vida.
+class Pista {
+  // x e y son la posicion; tipo contiene el nombre de imagen y si suma o resta.
+  constructor(x, y, tipo) {
+    this.x = x;
+    this.y = y;
+    this.correcta = tipo.correcta; // true suma un punto; false resta uno.
+    this.imagen = spritesPistas[tipo.imagen]; // Busca la imagen ya cargada.
+    this.aparecioEn = millis(); // Momento en que esta pista aparece, en milisegundos.
+    // La pista permanece visible entre 2.5 y 4.3 segundos.
+    this.duracion = random(2500, 4300);
+  }
+
+  // Dibuja la pista fija y le agrega un aura segun si es correcta o incorrecta.
+  Aura() {
+    // color(rojo, verde, azul, transparencia) usa valores de 0 a 255.
+    const colorAura = this.correcta
+      ? color(80, 255, 116, 80)
+      : color(255, 55, 70, 80);
+
+    push();
+    translate(this.x, this.y); // Mueve el origen al centro de esta pista.
+    noStroke();
+    fill(colorAura);
+    // Circulo translucido detras de la imagen para representar el aura.
+    ellipse(0, 0, tamanoObjeto * 1.35, tamanoObjeto * 1.35);
+    imageMode(CENTER);
+    // Dibuja la imagen centrada en (0, 0), usando tamanoObjeto para ancho y alto.
+    image(this.imagen, 0, 0, tamanoObjeto, tamanoObjeto);
+    imageMode(CORNER);
+    pop();
+  }
+
+  // Indica si ya paso el tiempo que la pista puede estar en pantalla.
+  terminoTiempo() {
+    return millis() - this.aparecioEn > this.duracion;
+  }
+
+  // Detecta si el clic esta suficientemente cerca del centro de la imagen.
+  contiene(x, y) {
+    // x e y son las coordenadas del clic; 0.48 deja un margen dentro de la imagen.
+    return dist(x, y, this.x, this.y) < tamanoObjeto * 0.48;
+  }
+}
+
+// Controla el puntaje, el tiempo, las pistas que aparecen y las pantallas del juego.
+class Juego {
+  constructor() {
+    this.pistas = []; // Lista de instancias Pista visibles.
+    this.cantidadPistas = 0; // Puntaje actual; puede bajar de cero.
+    this.inicioEn = millis(); // Hora de comienzo para calcular el limite.
+    this.ultimaAparicion = millis(); // Hora en que se creo la ultima pista.
+    this.terminado = false; // Indica si se llego a victoria o fin de tiempo.
+    this.gano = false; // Indica si se alcanzo el objetivo.
+    this.musicaIniciada = false; // Se marca cuando el navegador acepta iniciar la musica.
+  }
+
+  // Elimina pistas vencidas, controla el final y crea pistas nuevas.
+  actualizar() {
+    // Recorre la lista hacia atras para poder borrar elementos sin saltarse ninguno.
+    for (let i = this.pistas.length - 1; i >= 0; i--) {
+      if (this.pistas[i].terminoTiempo()) this.pistas.splice(i, 1);
+    }
+
+    if (this.terminado) return;
+
+    const segundos = duracionJuego - floor((millis() - this.inicioEn) / 1000); // Tiempo restante.
+    if (this.cantidadPistas >= pistasNecesarias || segundos <= 0) {
+      this.terminado = true;
+      this.gano = this.cantidadPistas >= pistasNecesarias;
+      return;
+    }
+
+    // Limita a 8 pistas en pantalla y agrega otra despues de unos 550 a 850 ms.
+    if (this.pistas.length < 8 && millis() - this.ultimaAparicion > random(550, 850)) {
+      const tipo = random(tiposPistas); // Elige al azar una de las seis configuraciones.
+      // x se elige entre 60 y 740; y entre 112 y 292, dentro del area de juego.
+      this.pistas.push(new Pista(random(60, 740), random(112, 292), tipo));
+      this.ultimaAparicion = millis();
+    }
+  }
+
+  // Dibuja el fondo, la interfaz, las pistas y la detective.
+  dibujar() {
+    image(fondo, 0, 0, 800, 450); // Imagen, coordenada x, coordenada y, ancho y alto.
+    this.dibujarInterfaz();
+
+    // Dibuja todas las pistas que siguen activas.
+    for (let pista of this.pistas) {
+      pista.Aura();
+    }
+
+    imageMode(CENTER);
+    // CENTER hace que (710, 395) sea el centro de la detective.
+    image(spriteDetective, 710, 395, tamanoDetective, tamanoDetective);
+    imageMode(CORNER);
+
+    if (this.terminado) this.dibujarResultado();
+  }
+
+  // Muestra el tiempo restante, el puntaje y el objetivo.
+  dibujarInterfaz() {
+    noStroke();
+    // fill recibe rojo, verde, azul y transparencia (el ultimo valor).
+    fill(255, 239, 226, 235);
+    // rect recibe x, y, ancho y alto: barra superior y barra inferior.
+    rect(0, 0, 800, 72);
+    rect(0, 334, 800, 116);
+
+    // max evita que el reloj muestre un valor negativo.
+    const segundos = max(0, duracionJuego - floor((millis() - this.inicioEn) / 1000));
+    fill(226, 91, 91);
+    // CENTER centra horizontal y verticalmente los siguientes textos.
+    textAlign(CENTER, CENTER);
+    // BOLD pone el texto en negrita.
+    textStyle(BOLD);
+    textSize(16);
+    text("TIEMPO", 400, 19); // Texto fijo del reloj; (400, 19) es su posicion.
+    textSize(30);
+    // Convierte el tiempo a minutos:segundos y agrega ceros para mostrar dos digitos.
+    text(nf(floor(segundos / 60), 2) + ":" + nf(segundos % 60, 2), 400, 48);
+
+    fill(72, 131, 104);
+    textAlign(RIGHT, CENTER);
+    textSize(26);
+    // Combina el texto fijo con el puntaje actual y el objetivo.
+    text("Pistas: " + this.cantidadPistas + " / " + pistasNecesarias, 778, 37);
+    textAlign(CENTER, CENTER);
+    textSize(24);
+    text("Recolecta las pistas correctas", 370, 380); // Instruccion fija de la partida.
+    textStyle(NORMAL); // Restaura el estilo normal para el siguiente texto.
+  }
+
+  // Muestra el resultado, los creditos y el boton para volver a jugar.
+  dibujarResultado() {
+    noStroke();
+    fill(30, 30, 30, 190);
+    rect(0, 0, 800, 450);
+    fill(255);
+    textAlign(CENTER, CENTER);
+    textStyle(BOLD);
+    textSize(30);
+    // Elige un titulo segun el resultado de la partida.
+    text(this.gano ? "CASO RESUELTO" : "SE ACABO EL TIEMPO", 400, 112);
+    textStyle(NORMAL);
+    textSize(18);
+    text("Pistas reunidas: " + this.cantidadPistas, 400, 155); // Puntaje final.
+
+    textStyle(BOLD);
+    textSize(19);
+    text("Creditos", 400, 205); // Encabezado de los creditos.
+    textStyle(NORMAL);
+    textSize(14);
+    text("Minijuego realizado con p5.js", 400, 232); // Tecnologia usada.
+    text("Historia base: ¿Quién comió el pastel de la Nona?", 400, 254); // Historia original.
+    text("Novela visual: Maia Florencia Romero", 400, 276); // Autoria de la novela visual.
+
+    // Comprueba si el puntero esta dentro del rectangulo del boton.
+    const encima = mouseX >= 290 && mouseX <= 510 && mouseY >= 320 && mouseY <= 374;
+    // Elige un tono verde mas claro al pasar el puntero.
+    fill(encima ? 83 : 62, encima ? 137 : 116, encima ? 99 : 78);
+    rect(290, 320, 220, 54, 10);
+    fill(255);
+    textStyle(BOLD);
+    textSize(17);
+    text("JUGAR DE NUEVO", 400, 347); // Texto fijo del boton de reinicio.
+    textStyle(NORMAL);
+  }
+
+  // Procesa la seleccion de una pista o el clic en el boton de reinicio.
+  // x e y son las coordenadas del clic detectado dentro de draw().
+  clic(x, y) {
+    // La musica se inicia con el primer clic por la restriccion de reproduccion automatica.
+    if (!this.musicaIniciada) {
+      musicaFondo.play().then(() => {
+        this.musicaIniciada = true;
+      }).catch(() => {});
+    }
+
+    if (this.terminado) {
+      // Los limites coinciden con la posicion y el tamano del boton dibujado arriba.
+      if (x >= 290 && x <= 510 && y >= 320 && y <= 374) this.reiniciar();
+      return;
+    }
+
+    for (let i = this.pistas.length - 1; i >= 0; i--) {
+      const pista = this.pistas[i];
+      if (pista.contiene(x, y)) {
+        this.pistas.splice(i, 1);
+        // Una pista correcta suma 1; una incorrecta resta 1.
+        this.cantidadPistas += pista.correcta ? 1 : -1;
+        // Reinicia el efecto para que se reproduzca completo al seleccionar una pista.
+        sonidoPop.currentTime = 0;
+        sonidoPop.play().catch(() => {});
+      }
+    }
+  }
+
+  // Vuelve a dejar el juego en su estado inicial sin recargar la pagina.
+  reiniciar() {
+    this.pistas = [];
+    this.cantidadPistas = 0;
+    this.inicioEn = millis();
+    this.ultimaAparicion = this.inicioEn;
+    this.terminado = false;
+    this.gano = false;
+  }
+}
